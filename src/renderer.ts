@@ -60,7 +60,7 @@ void main() {
   float near = exp(-d * d * 1.6);
   float r = amount * (base + (1. - base) * near);
   float shift = -(at - fold) * near * amount * 1.1;
-  const int N = 28;
+  const int N = 18;
   float stepUv = 2. * r / float(N);
   float lod = max(0., log2(max(1., stepUv * dot(size, dir))) + min(1., r * 24.) * .6);
   float j = noise(gl_FragCoord.xy) - .5;
@@ -124,9 +124,8 @@ export class Renderer {
   private meshes = new Map<string, WebGLVertexArrayObject>()
   private textures: (WebGLTexture | null)[] = PHOTOS.map(() => null)
   private images: (ImageBitmap | HTMLImageElement | null)[] = PHOTOS.map(() => null)
-  private scene: WebGLTexture | null = null
-  private fbo: WebGLFramebuffer | null = null
-  private sceneSize = [0, 0]
+  /** Full and half size. Once the blur is wide enough to hide it, half the pixels do the same job. */
+  private scenes: ({ tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number } | null)[] = [null, null]
   private lost = false
   reduced = false
 
@@ -172,8 +171,7 @@ export class Renderer {
     this.card = this.program(CARD_VS, CARD_FS)
     this.meshes.clear()
     this.textures = PHOTOS.map(() => null)
-    this.scene = this.fbo = null
-    this.sceneSize = [0, 0]
+    this.scenes = [null, null]
 
     this.quad = gl.createVertexArray()
     gl.bindVertexArray(this.quad)
@@ -206,6 +204,11 @@ export class Renderer {
 
   has(i: number) { return !!this.textures[i] }
 
+  /** Builds everything a swipe needs up front, so the first one is as smooth as the rest. */
+  warm(i: number) {
+    if (i > 0) { this.mesh(i, i - 1); this.mesh(i - 1, i) }
+  }
+
   private mesh(self: number, other: number) {
     const key = `${self}>${other}`
     let vao = this.meshes.get(key)
@@ -225,20 +228,21 @@ export class Renderer {
     return vao
   }
 
-  private target(w: number, h: number) {
+  private target(slot: number, w: number, h: number) {
     const gl = this.gl
-    if (this.scene && this.sceneSize[0] === w && this.sceneSize[1] === h) return
-    if (this.scene) gl.deleteTexture(this.scene)
-    this.scene = gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, this.scene)
-    gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(w, h))) + 1, gl.RGBA8, w, h)
+    const old = this.scenes[slot]
+    if (old && old.w === w && old.h === h) return old
+    if (old) { gl.deleteTexture(old.tex); gl.deleteFramebuffer(old.fbo) }
+    const tex = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texStorage2D(gl.TEXTURE_2D, Math.min(6, Math.floor(Math.log2(Math.max(w, h))) + 1), gl.RGBA8, w, h)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT)
-    this.fbo ??= gl.createFramebuffer()
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.scene, 0)
-    this.sceneSize = [w, h]
+    const fbo = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    return (this.scenes[slot] = { tex, fbo, w, h })
   }
 
   /** p is the continuous position; whole numbers are photos, everything between is a transition. */
@@ -265,11 +269,15 @@ export class Renderer {
     const band = 0.62
     const fold = over > 0 ? 1 : over < 0 ? 0 : 1 + band - t * (1 + 2 * band)
 
-    if (!resting) {
-      this.target(fw, H)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
-    }
-    gl.viewport(resting ? ox : 0, 0, fw, H)
+    const amount = over ? Math.min(0.16, Math.abs(over) * 0.4) : 0.1 * Math.sin(Math.PI * t) ** 0.85
+    // Same length of streak on screen whichever way it runs.
+    const strength = (this.reduced ? 0.25 : 1) * (vertical ? (fw / H) * 1.25 : 1)
+
+    const half = amount * strength > 0.03 ? 1 : 0
+    const scene = resting ? null : this.target(half, fw >> half, H >> half)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene?.fbo ?? null)
+    if (scene) gl.viewport(0, 0, scene.w, scene.h)
+    else gl.viewport(ox, 0, fw, H)
 
     const { p: prog, u } = this.morph
     gl.useProgram(prog)
@@ -296,18 +304,15 @@ export class Renderer {
       layer(n, i, 1 - e, true)
       gl.disable(gl.BLEND)
     }
-    if (resting) return
+    if (!scene) return
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(ox, 0, fw, H)
-    gl.bindTexture(gl.TEXTURE_2D, this.scene)
+    gl.bindTexture(gl.TEXTURE_2D, scene.tex)
     gl.generateMipmap(gl.TEXTURE_2D)
     const b = this.blur
     gl.useProgram(b.p)
-    // Same length of streak on screen whichever way it runs.
-    const strength = (this.reduced ? 0.25 : 1) * (vertical ? (fw / H) * 1.25 : 1)
-    const amount = over ? Math.min(0.16, Math.abs(over) * 0.4) : 0.1 * Math.sin(Math.PI * t) ** 0.85
-    gl.uniform2f(b.u.size, fw, H)
+    gl.uniform2f(b.u.size, scene.w, scene.h)
     gl.uniform2f(b.u.dir, vertical ? 0 : 1, vertical ? 1 : 0)
     gl.uniform1f(b.u.fold, fold)
     gl.uniform1f(b.u.band, band)

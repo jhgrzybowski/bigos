@@ -22,6 +22,8 @@ export class Panel {
   // Width leads and height follows, so the button stretches like a drop before it fills out.
   private wide = new Spring(0, 0, 0.42, 0.8)
   private tall = new Spring(0, 0, 0.5, 0.84)
+  private w = 0
+  private h = 0
   private glass = $('glass')
   private menu = $<HTMLFormElement>('menu')
   private toggle = $<HTMLButtonElement>('toggle')
@@ -51,7 +53,7 @@ export class Panel {
       onChange(key)
     })
     this.menu.addEventListener('submit', (e) => e.preventDefault())
-    this.render()
+    this.measure()
   }
 
   set(open: boolean) {
@@ -75,21 +77,24 @@ export class Panel {
     return true
   }
 
-  render() {
+  measure() {
     const cs = getComputedStyle(this.glass)
     const top = parseFloat(cs.top) || 12, right = parseFloat(cs.right) || 16
-    const w = Math.min(300, innerWidth - 84)
-    const h = innerHeight - top - Math.max(right, 16)
+    this.w = Math.min(300, innerWidth - 84)
+    this.h = innerHeight - top - Math.max(right, 16)
+    this.menu.style.width = `${this.w}px`
+    this.render()
+  }
+
+  private render() {
+    const { w, h } = this
     const a = this.wide.x, b = this.tall.x
     this.glass.style.width = `${44 + (w - 44) * a}px`
     this.glass.style.height = `${44 + (h - 44) * b}px`
     this.glass.style.borderRadius = `${22 + 10 * Math.min(1, Math.max(0, b))}px`
     this.glass.style.backgroundColor = `rgb(30 26 23 / ${0.4 + 0.24 * Math.min(1, Math.max(0, a))})`
     const shown = Math.min(1, Math.max(0, (Math.min(a, b) - 0.35) / 0.55))
-    this.menu.style.width = `${w}px`
     this.menu.style.opacity = String(shown)
-    this.menu.style.filter = shown < 1 ? `blur(${(1 - shown) * 10}px)` : ''
     this.menu.style.transform = `scale(${0.94 + 0.06 * shown})`
-    this.menu.style.transformOrigin = '100% 0'
   }
 }

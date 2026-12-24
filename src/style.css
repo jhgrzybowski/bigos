@@ -46,9 +46,10 @@ html, body {
   background: linear-gradient(to top, rgb(0 0 0 / 0.74), rgb(0 0 0 / 0.6) 30%, rgb(0 0 0 / 0.3) 62%, rgb(0 0 0 / 0.09) 85%, transparent);
   opacity: 0;
   pointer-events: none;
+  will-change: opacity;
 }
 
-.year { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + 28px); opacity: 0; visibility: hidden; pointer-events: none; }
+.year { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + 28px); opacity: 0; visibility: hidden; pointer-events: none; will-change: opacity; }
 
 /* Serif headline */
 
@@ -64,6 +65,7 @@ html, body {
 #timeline .line { position: absolute; top: 9px; left: 0; right: 0; height: 1px; background: rgb(255 255 255 / 0.45); }
 #timeline .past { position: absolute; top: 9px; left: 0; width: 100%; height: 1px; background: #fff; transform-origin: 0 50%; }
 #timeline .dot { position: absolute; top: 7px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #fff; }
+#timeline .now, #timeline .past { will-change: transform; }
 #timeline .now { position: absolute; top: 3px; left: 0; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 50%; background: #fff; }
 #timeline .label { position: absolute; top: 24px; width: 48px; margin-left: -24px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
 
@@ -71,6 +73,7 @@ html, body {
 
 #drum { height: 144px; bottom: calc(var(--bottom) + 10px); perspective: 520px; }
 #barrel { position: absolute; inset: 0; transform-style: preserve-3d; }
+#barrel span { will-change: transform, opacity; }
 #barrel span {
   position: absolute; left: 50%; top: 50%; width: 110px; height: 34px; margin: -17px 0 0 -55px;
   display: grid; place-items: center; font-size: 25px; font-variant-numeric: tabular-nums; backface-visibility: hidden;
@@ -85,6 +88,7 @@ html, body {
   width: 44px;
   height: 44px;
   overflow: hidden;
+  contain: strict;
   border-radius: 22px;
   background: rgb(30 26 23 / 0.4);
   -webkit-backdrop-filter: blur(22px) saturate(1.7);
@@ -104,7 +108,7 @@ html, body {
 .open #toggle .l1 { transform: rotate(45deg) translateY(3.5px); }
 .open #toggle .l2 { transform: rotate(-45deg) translateY(-3.5px); }
 
-#menu { position: absolute; top: 0; right: 0; height: 100%; padding: 56px 12px 16px; display: grid; align-content: start; gap: 22px; overflow-y: auto; opacity: 0; scrollbar-width: none; }
+#menu { position: absolute; top: 0; right: 0; height: 100%; padding: 56px 12px 16px; display: grid; align-content: start; gap: 22px; overflow-y: auto; opacity: 0; transform-origin: 100% 0; will-change: transform, opacity; scrollbar-width: none; }
 fieldset { border: 0; padding: 0; min-width: 0; }
 legend, .lead { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 legend { padding: 0 12px 6px; }

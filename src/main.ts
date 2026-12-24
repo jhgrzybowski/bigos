@@ -4,7 +4,7 @@ import { PHOTOS } from './photos'
 import { Renderer } from './renderer'
 import { Panel, settings } from './settings'
 import { Spring } from './spring'
-import { axisInverse, axisLength, buildYears, drawDrum, drawHeadline, drawTimeline, yearAt } from './year'
+import { axisInverse, axisLength, buildYears, measureYears, drawDrum, drawHeadline, drawTimeline, yearAt } from './year'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
@@ -12,6 +12,7 @@ const ease = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t) }
 
 const stage = $('stage')
 const canvas = $<HTMLCanvasElement>('view')
+const scrim = $('scrim')
 const slider = $<HTMLInputElement>('slider')
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -47,6 +48,26 @@ slider.max = String(lastPhoto())
 
 // Frame loop: runs only while something moves.
 
+let quality = 1
+let slow = 0
+const resting: number[] = []
+/** The screen's own pace, learned from frames where nothing is drawn. */
+function learnPace(ms: number) {
+  if (ms > 5 && ms < 40 && resting.push(ms) > 24) resting.shift()
+}
+/** Weak phones get slightly fewer pixels instead of dropped frames. */
+function watchPace(ms: number) {
+  if (resting.length < 12) return
+  const pace = [...resting].sort((x, y) => x - y)[resting.length >> 1]
+  slow = ms > pace * 1.6 ? slow + 1 : Math.max(0, slow - 0.15)
+  if (slow > 8 && quality > 0.6) {
+    slow = 0
+    quality *= 0.82
+    resizeDue = true
+  }
+}
+let resizeDue = false
+
 let raf = 0
 let before = 0
 let dirty = true
@@ -58,8 +79,12 @@ function wake() {
 function frame(time: number) {
   raf = 0
   const dt = clamp((time - before) / 1000, 0.001, 0.05)
+  if ((drag || !pos.still) && time - before < 100) watchPace(time - before)
+  else if (!dirty) learnPace(time - before)
   before = time
   const last = lastPhoto()
+  // Changing size mid-swipe would itself cost a frame.
+  if (resizeDue && !drag && pos.still) { resizeDue = false; resize() }
 
   while (nudges.length && time >= nudges[0].at) pos.target = nudges.shift()!.to
   if (saying && time > releaseAt && !drag) endFarewell()
@@ -89,7 +114,7 @@ function frame(time: number) {
     drawHeadline(p, ease(bye), ease(bye * 1.5 - 0.4), clamp(h))
     drawTimeline(p, last, settings.year === 'os' ? clamp(c) : 0)
     drawDrum(p, settings.year === 'beben' ? clamp(c) : 0)
-    $('scrim').style.opacity = String(clamp(Math.max(h, c)))
+    scrim.style.opacity = String(clamp(Math.max(h, c)))
   }
   if (!drag && !nudges.length && Math.abs(pos.x - pos.target) < 0.02) announce()
 
@@ -300,30 +325,46 @@ addEventListener('contextmenu', (e) => e.preventDefault())
 // Size and loading
 
 function resize() {
-  const ratio = Math.min(devicePixelRatio || 1, 2.5)
+  const ratio = Math.min(devicePixelRatio || 1, 2.5) * quality
   canvas.width = Math.round(stage.clientWidth * ratio)
   canvas.height = Math.round(stage.clientHeight * ratio)
-  panel.render()
+  panel.measure()
+  measureYears()
   wake()
 }
 new ResizeObserver(resize).observe(stage)
 
-async function load(i: number) {
-  const img = new Image()
-  img.src = `./photos/${PHOTOS[i].file}.webp`
-  await img.decode()
-  renderer.upload(i, img)
-  wake()
+async function fetchPhoto(i: number) {
+  const res = await fetch(`./photos/${PHOTOS[i].file}.webp`)
+  if (!res.ok) throw new Error(`photo ${i}: ${res.status}`)
+  // Decodes off the main thread.
+  return createImageBitmap(await res.blob())
 }
 
+const idle = () => new Promise<void>((done) => {
+  const check = () => (drag || !pos.still || nudges.length ? setTimeout(check, 60) : requestAnimationFrame(() => done()))
+  check()
+})
+
 async function start() {
-  await load(0)
-  await load(1)
-  ready = true
-  document.body.classList.add('ready')
-  showYear()
-  wake()
-  for (let i = 2; i < PHOTOS.length; i++) await load(i)
+  const bitmaps = PHOTOS.map((_, i) => fetchPhoto(i))
+  bitmaps.forEach((b) => b.catch(() => {}))
+  for (let i = 0; i < PHOTOS.length; i++) {
+    const bmp = await bitmaps[i].catch(() => new Promise<ImageBitmap>((done) => {
+      const retry = () => setTimeout(() => fetchPhoto(i).then(done, retry), 1500)
+      retry()
+    }))
+    // Sending a photo to the GPU costs a frame, so wait for a still moment unless it is needed now.
+    if (ready && i > Math.ceil(pos.x) + 1) await idle()
+    renderer.upload(i, bmp)
+    renderer.warm(i)
+    if (i === 1) {
+      ready = true
+      document.body.classList.add('ready')
+      showYear()
+    }
+    wake()
+  }
 }
 void start()
 
