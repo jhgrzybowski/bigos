@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Bigos</string>
+    <string name="title_activity_main">Bigos</string>
+    <string name="package_name">io.github.jhgrzybowski.bigos</string>
+    <string name="custom_url_scheme">io.github.jhgrzybowski.bigos</string>
+</resources>

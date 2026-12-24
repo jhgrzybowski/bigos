@@ -1,0 +1,332 @@
+import './style.css'
+import { attachPad, thud, tick, trackFinger } from './haptics'
+import { PHOTOS } from './photos'
+import { Renderer } from './renderer'
+import { Panel, settings } from './settings'
+import { Spring } from './spring'
+import { axisInverse, axisLength, buildYears, drawDrum, drawHeadline, drawTimeline, yearAt } from './year'
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
+const ease = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t) }
+
+const stage = $('stage')
+const canvas = $<HTMLCanvasElement>('view')
+const slider = $<HTMLInputElement>('slider')
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+
+const HEADLINE_MS = 2400
+const FAREWELL_MS = 2600
+const HELD = 0.2 // how far past the end the last photo rests while saying goodbye
+
+const pos = new Spring(0, 0, 0.44, 1)
+const headline = new Spring(0, 0, 0.7, 1)
+const controls = new Spring(0, 0, 0.5, 1)
+const goodbye = new Spring(0, 0, 0.45, 1)
+
+const lastPhoto = () => (settings.together ? PHOTOS.length - 1 : PHOTOS.length - 2)
+let ready = false
+let hideAt = 0
+let releaseAt = 0
+let saying = false
+let announced = -1
+let nudges: { at: number; to: number }[] = []
+
+const renderer = new Renderer(canvas, () => wake())
+const panel = new Panel(() => wake(), (key) => {
+  tick()
+  if (key === 'swipe' || key === 'axis') demo()
+  if (key === 'together' && Math.round(pos.target) > lastPhoto()) go(lastPhoto())
+  if (key === 'yearOn' || key === 'year') showYear()
+  slider.max = String(lastPhoto())
+  wake()
+})
+buildYears()
+attachPad($<HTMLInputElement>('pad'))
+slider.max = String(lastPhoto())
+
+// Frame loop: runs only while something moves.
+
+let raf = 0
+let before = 0
+let dirty = true
+function wake() {
+  dirty = true
+  if (!raf) { before = performance.now(); raf = requestAnimationFrame(frame) }
+}
+
+function frame(time: number) {
+  raf = 0
+  const dt = clamp((time - before) / 1000, 0.001, 0.05)
+  before = time
+  const last = lastPhoto()
+
+  while (nudges.length && time >= nudges[0].at) pos.target = nudges.shift()!.to
+  if (saying && time > releaseAt && !drag) endFarewell()
+  if (!drag) pos.step(dt)
+
+  const p = pos.x
+  const over = Math.max(0, p - last)
+  goodbye.target = saying || (drag?.locked && over > 0) ? clamp(over / HELD) : 0
+  if (drag) goodbye.x = goodbye.target
+  const bye = goodbye.x
+
+  const serif = settings.yearOn && settings.year === 'naglowek'
+  if (drag || !pos.still) hideAt = Math.max(hideAt, time + HEADLINE_MS)
+  headline.target = ready && serif && time < hideAt ? 1 : 0
+  headline.response = headline.target ? 0.45 : 1.1
+  controls.target = ready && settings.yearOn && !serif ? 1 : 0
+  const animating = [headline, controls, goodbye].filter((s) => !s.still)
+  animating.forEach((s) => s.step(dt))
+  const panelMoving = panel.step(dt, calm.matches)
+
+  if (dirty || drag || !pos.still || animating.length) {
+    dirty = false
+    renderer.reduced = calm.matches
+    renderer.draw(p, last, settings.swipe, settings.axis === 'pionowo')
+    const h = Math.max(headline.x, ease(bye * 1.2))
+    const c = controls.x * (1 - ease(bye * 1.6))
+    drawHeadline(p, ease(bye), ease(bye * 1.5 - 0.4), clamp(h))
+    drawTimeline(p, last, settings.year === 'os' ? clamp(c) : 0)
+    drawDrum(p, settings.year === 'beben' ? clamp(c) : 0)
+    $('scrim').style.opacity = String(clamp(Math.max(h, c)))
+  }
+  if (!drag && !nudges.length && Math.abs(pos.x - pos.target) < 0.02) announce()
+
+  const waiting = nudges.length || saying || (serif && time < hideAt)
+  if (drag || !pos.still || animating.length || panelMoving || waiting || dirty) raf = requestAnimationFrame(frame)
+}
+
+function announce() {
+  const i = clamp(Math.round(pos.x), 0, lastPhoto())
+  if (i === announced) return
+  announced = i
+  const text = `Wigilia ${PHOTOS[i].year}`
+  canvas.setAttribute('aria-label', text)
+  slider.value = String(i)
+  slider.setAttribute('aria-valuetext', String(PHOTOS[i].year))
+  $('live').textContent = text
+}
+
+const showYear = () => { hideAt = performance.now() + HEADLINE_MS }
+
+function go(i: number) {
+  nudges = []
+  saying = false
+  pos.response = 0.44
+  pos.target = clamp(i, 0, lastPhoto())
+  showYear()
+  wake()
+}
+
+function farewell() {
+  nudges = []
+  saying = true
+  releaseAt = performance.now() + FAREWELL_MS
+  pos.target = lastPhoto() + HELD
+  $('live').textContent = 'Do zobaczenia w 2027'
+  announced = -1
+  wake()
+}
+
+function endFarewell() {
+  saying = false
+  pos.response = 0.6
+  pos.target = lastPhoto()
+  hideAt = 0
+}
+
+function step(dir: number) {
+  const base = Math.round(clamp(pos.target, 0, lastPhoto()))
+  if (dir > 0 && base === lastPhoto()) { if (!saying) { thud(); farewell() } return }
+  if (base + dir >= 0) tick()
+  go(base + dir)
+}
+
+/** Shows a newly picked transition by leaning into it and back. */
+function demo() {
+  if (calm.matches) return
+  const base = Math.round(clamp(pos.target, 0, lastPhoto()))
+  const to = base === lastPhoto() ? base - 0.5 : base + 0.5
+  const now = performance.now()
+  saying = false
+  pos.response = 0.7
+  nudges = [{ at: now + 60, to }, { at: now + 820, to: base }]
+}
+
+// Dragging
+
+interface Drag {
+  id: number
+  mode: 'photo' | 'axis' | 'drum'
+  x: number
+  y: number
+  from: number
+  base: number
+  committed: number
+  /** The pull started with the last photo already at rest, so it may say goodbye. */
+  locked: boolean
+  thudded: boolean
+  velocity: number
+  last: number
+  lastT: number
+}
+let drag: Drag | null = null
+
+/** The further you pull, the less it gives. */
+const rubber = (x: number, limit: number) => (x * 0.5 * limit) / (limit + 0.5 * x)
+
+const zone = (id: string, e: PointerEvent, pad: number) => {
+  const r = $(id).getBoundingClientRect()
+  return e.clientX > r.left - pad && e.clientX < r.right + pad && e.clientY > r.top - 12
+}
+
+stage.addEventListener('pointerdown', (e) => {
+  if (drag || !e.isPrimary || (e.pointerType === 'mouse' && e.button)) return
+  if (panel.open) { panel.set(false); return }
+  if (!ready) return
+  const last = lastPhoto()
+  const base = Math.round(clamp(pos.target, 0, last))
+  let mode: Drag['mode'] = 'photo'
+  if (settings.yearOn && settings.year === 'os' && zone('timeline', e, 24)) mode = 'axis'
+  if (settings.yearOn && settings.year === 'beben' && zone('drum', e, 0) && Math.abs(e.clientX - innerWidth / 2) < 80) mode = 'drum'
+  nudges = []
+  drag = {
+    id: e.pointerId, mode, x: e.clientX, y: e.clientY, from: pos.x, base, committed: base,
+    locked: base === last && Math.abs(pos.x - last) < 0.02, thudded: false,
+    velocity: 0, last: settings.axis === 'pionowo' ? e.clientY : e.clientX, lastT: e.timeStamp,
+  }
+  saying = false
+  pos.v = 0
+  if (e.pointerType === 'mouse') stage.setPointerCapture(e.pointerId)
+  else trackFinger(e.clientX)
+  stage.classList.add('held')
+  wake()
+})
+
+function commit(to: number) {
+  if (!drag || to === drag.committed) return
+  drag.committed = to
+  tick()
+}
+
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return
+  if (e.pointerType !== 'mouse') trackFinger(e.clientX)
+  const last = lastPhoto()
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+
+  if (drag.mode === 'axis') {
+    const r = $('timeline').getBoundingClientRect()
+    pos.x = clamp(axisInverse(clamp((e.clientX - r.left) / r.width) * axisLength(last)), 0, last)
+    commit(Math.round(pos.x))
+    return
+  }
+  if (drag.mode === 'drum') {
+    const y = yearAt(drag.from) - dy / 36
+    const target = y < 0 ? -rubber(-y, 0.5) : y > 6 ? Math.min(last, Math.max(6, drag.from)) : y
+    pos.x += (target - pos.x) * 0.55
+    commit(Math.round(clamp(target, 0, last)))
+    return
+  }
+
+  const vertical = settings.axis === 'pionowo'
+  const at = vertical ? e.clientY : e.clientX
+  // A full page takes one screen width sideways, or a comfortable thumb stroke upwards.
+  const width = Math.min(innerWidth, innerHeight * 0.75) * (vertical ? 1.15 : 1)
+  const pull = -(vertical ? dy : dx) / width
+  const dt = Math.max(1, e.timeStamp - drag.lastT) / 1000
+  drag.velocity += (-(at - drag.last) / width / dt - drag.velocity) * 0.45
+  drag.last = at
+  drag.lastT = e.timeStamp
+
+  let p = clamp(drag.from + pull, drag.base - 1, drag.base + 1)
+  if (p < 0) p = -rubber(-(drag.from + pull), 0.32)
+  if (p > last) p = last + rubber(drag.from + pull - last, drag.locked ? 0.5 : 0.12)
+  pos.x = p
+
+  const dir = Math.sign(pull)
+  const next = drag.base + dir
+  const far = Math.abs(pull)
+  const quick = far > 0.05 && Math.sign(drag.velocity) === dir && Math.abs(drag.velocity) > 0.7
+  if (next >= 0 && next <= last && (far > 0.3 || quick)) commit(next)
+  else if (far < 0.12) commit(drag.base)
+
+  const past = p - last
+  if (drag.locked && !drag.thudded && past > HELD * 0.55) { drag.thudded = true; thud() }
+  if (drag.thudded && past < HELD * 0.3) drag.thudded = false
+})
+
+function release(e: PointerEvent) {
+  if (!drag || e.pointerId !== drag.id) return
+  const d = drag
+  drag = null
+  stage.classList.remove('held')
+  if (e.timeStamp - d.lastT > 90) d.velocity = 0
+  if (d.thudded && e.type === 'pointerup') { farewell(); return }
+  let to = d.committed
+  // A flick back the other way cancels the change.
+  if (d.mode === 'photo' && to !== d.base && (d.velocity * (to - d.base) < -0.8 || e.type === 'pointercancel')) to = d.base
+  go(to)
+  pos.v = d.mode === 'photo' && pos.x >= 0 && pos.x <= lastPhoto() ? clamp(d.velocity, -5, 5) : 0
+  // Do not let momentum carry past the photo it is heading for.
+  if (pos.v * (pos.target - pos.x) < 0) pos.v *= 0.3
+}
+addEventListener('pointerup', release)
+addEventListener('pointercancel', release)
+
+// Trackpad, keyboard and assistive tech
+
+let wheelLock = 0
+let wheelSum = 0
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault()
+  if (panel.open || !ready) return
+  const now = e.timeStamp
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+  if (now < wheelLock) { wheelLock = Math.max(wheelLock, now + 90); return }
+  wheelSum += d
+  if (Math.abs(wheelSum) > 40) { step(Math.sign(wheelSum)); wheelSum = 0; wheelLock = now + 380 }
+}, { passive: false })
+
+addEventListener('keydown', (e) => {
+  if (panel.open || e.target === slider || !ready) return
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') step(1)
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') step(-1)
+})
+slider.addEventListener('input', () => { tick(); go(+slider.value) })
+addEventListener('contextmenu', (e) => e.preventDefault())
+
+// Size and loading
+
+function resize() {
+  const ratio = Math.min(devicePixelRatio || 1, 2.5)
+  canvas.width = Math.round(stage.clientWidth * ratio)
+  canvas.height = Math.round(stage.clientHeight * ratio)
+  panel.render()
+  wake()
+}
+new ResizeObserver(resize).observe(stage)
+
+async function load(i: number) {
+  const img = new Image()
+  img.src = `./photos/${PHOTOS[i].file}.webp`
+  await img.decode()
+  renderer.upload(i, img)
+  wake()
+}
+
+async function start() {
+  await load(0)
+  await load(1)
+  ready = true
+  document.body.classList.add('ready')
+  showYear()
+  wake()
+  for (let i = 2; i < PHOTOS.length; i++) await load(i)
+}
+void start()
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'localhost') {
+  void navigator.serviceWorker.register('./sw.js')
+}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Bigos</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
+    <meta name="theme-color" content="#0b0a09" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex, nofollow, noimageindex" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Bigos" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <link rel="preload" as="image" href="./photos/2020.webp" type="image/webp" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main id="stage">
+      <canvas id="view" role="img"></canvas>
+      <div id="scrim" aria-hidden="true"></div>
+
+      <div id="headline" class="year" aria-hidden="true">
+        <span id="farewell">Do zobaczenia w</span>
+        <span id="figure">202<span id="digit"></span></span>
+      </div>
+      <div id="timeline" class="year" aria-hidden="true"></div>
+      <div id="drum" class="year" aria-hidden="true"><div id="barrel"></div></div>
+
+      <input id="pad" type="checkbox" switch tabindex="-1" aria-hidden="true" />
+    </main>
+
+    <input id="slider" class="sr" type="range" min="0" step="1" value="0" aria-label="Rok" />
+    <p id="live" class="sr" aria-live="polite"></p>
+
+    <aside id="glass">
+      <button id="toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Ustawienia">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <g class="l1"><path d="M5 8.5h14" /><circle cx="15" cy="8.5" r="2.3" /></g>
+          <g class="l2"><path d="M5 15.5h14" /><circle cx="9" cy="15.5" r="2.3" /></g>
+        </svg>
+      </button>
+      <form id="menu" inert>
+        <fieldset>
+          <legend>Przejście</legend>
+          <label class="row"><span>Karty</span><input type="radio" name="swipe" value="karty" /><i></i></label>
+          <label class="row"><span>Rozmycie</span><input type="radio" name="swipe" value="rozmycie" /><i></i></label>
+        </fieldset>
+        <fieldset>
+          <legend>Kierunek</legend>
+          <label class="row"><span>Poziomo</span><input type="radio" name="axis" value="poziomo" /><i></i></label>
+          <label class="row"><span>Pionowo</span><input type="radio" name="axis" value="pionowo" /><i></i></label>
+        </fieldset>
+        <fieldset aria-label="Rok">
+          <label class="row lead"><span>Rok</span><input type="checkbox" switch name="yearOn" /><b></b></label>
+          <div id="yearStyles"><div>
+            <label class="row"><span>Nagłówek</span><input type="radio" name="year" value="naglowek" /><i></i></label>
+            <label class="row"><span>Oś czasu</span><input type="radio" name="year" value="os" /><i></i></label>
+            <label class="row"><span>Bęben</span><input type="radio" name="year" value="beben" /><i></i></label>
+          </div></div>
+        </fieldset>
+        <fieldset aria-label="Zdjęcia">
+          <label class="row lead"><span>Zdjęcie z żoną</span><input type="checkbox" switch name="together" /><b></b></label>
+        </fieldset>
+      </form>
+    </aside>
+  </body>
+</html>
