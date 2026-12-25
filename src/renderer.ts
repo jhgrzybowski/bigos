@@ -247,9 +247,10 @@ export class Renderer {
 
   /**
    * p is the continuous position; whole numbers are photos, everything between is a transition.
+   * flow is 0 for a calm swipe and 1 when photos fly by, which keeps the effect going across them.
    * away is how far, in canvas pixels, the last photo has been pulled off the farewell beneath it.
    */
-  draw(p: number, last: number, style: SwipeStyle, vertical: boolean, away: number) {
+  draw(p: number, last: number, style: SwipeStyle, vertical: boolean, away: number, flow: number) {
     if (this.lost) return
     const gl = this.gl
     const W = this.canvas.width, H = this.canvas.height
@@ -259,8 +260,8 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     if (away > 0) this.drawAway(last, vertical, away, W, H, fw, ox)
-    else if (style === 'karty') this.drawCards(p, last, vertical, W, H, fw, ox)
-    else this.drawBlur(p, last, vertical, H, fw, ox)
+    else if (style === 'karty') this.drawCards(p, last, vertical, W, H, fw, ox, flow)
+    else this.drawBlur(p, last, vertical, H, fw, ox, flow)
   }
 
   private drawAway(i: number, vertical: boolean, away: number, W: number, H: number, fw: number, ox: number) {
@@ -286,17 +287,17 @@ export class Renderer {
     gl.disable(gl.BLEND)
   }
 
-  private drawBlur(p: number, last: number, vertical: boolean, H: number, fw: number, ox: number) {
+  private drawBlur(p: number, last: number, vertical: boolean, H: number, fw: number, ox: number, flow: number) {
     const gl = this.gl
     const i = clamp(Math.floor(p), 0, last)
     const n = Math.min(i + 1, last)
     const t = p > 0 && n > i ? p - i : 0
     const over = Math.min(0, p)
-    const resting = t < 0.0005 && Math.abs(over) < 0.0005
+    const resting = t < 0.0005 && Math.abs(over) < 0.0005 && !flow
     const band = 0.62
     const fold = over < 0 ? 0 : 1 + band - t * (1 + 2 * band)
 
-    const amount = over ? Math.min(0.16, Math.abs(over) * 0.4) : 0.1 * Math.sin(Math.PI * t) ** 0.85
+    const amount = over ? Math.min(0.16, Math.abs(over) * 0.4) : Math.max(0.1 * Math.sin(Math.PI * t) ** 0.85, 0.075 * flow)
     // Same length of streak on screen whichever way it runs.
     const strength = (this.reduced ? 0.25 : 1) * (vertical ? (fw / H) * 1.25 : 1)
 
@@ -344,18 +345,18 @@ export class Renderer {
     gl.uniform1f(b.u.fold, fold)
     gl.uniform1f(b.u.band, band)
     gl.uniform1f(b.u.amount, amount * strength)
-    gl.uniform1f(b.u.base, 0.22)
+    gl.uniform1f(b.u.base, 0.22 + 0.6 * flow)
     gl.bindVertexArray(this.quad)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
 
-  private drawCards(p: number, last: number, vertical: boolean, W: number, H: number, fw: number, ox: number) {
+  private drawCards(p: number, last: number, vertical: boolean, W: number, H: number, fw: number, ox: number, flow: number) {
     const gl = this.gl
     const { p: prog, u } = this.card
     const cur = clamp(Math.floor(p), 0, last)
     const t = p < 0 ? 0 : p - cur
     // How far the pile has lifted off the screen edges.
-    const lift = p < 0 ? 0 : Math.sin(Math.PI * clamp(t)) ** 0.8
+    const lift = p < 0 ? 0 : Math.max(Math.sin(Math.PI * clamp(t)) ** 0.8, flow)
     const turn = this.reduced ? 0 : 1
     const corner = Math.min(W, H) * 0.11
 
@@ -381,12 +382,14 @@ export class Renderer {
         }
         angle = k * (vertical ? 0.09 * side : 0.11) * turn
         scale = 1 - 0.1 * (p < 0 ? k * 0.8 : lift)
-        radius = corner * clamp(k * 9)
+        radius = corner * clamp(Math.max(k * 9, flow * 6))
       } else {
         // Settling into the pile; older cards fan out underneath.
         scale = 1 - 0.1 * lift - 0.035 * Math.min(d, 3) * lift
-        angle = side * 0.045 * Math.min(d, 1.6) * lift * turn
-        x = -fw * ((vertical ? 0 : 0.03) * Math.min(d, 3) + 0.012 * side) * lift
+        // The deepest card straightens out before it leaves the pile.
+        const lean = side * clamp(4 - d)
+        angle = lean * 0.045 * Math.min(d, 1.6) * lift * turn
+        x = -fw * ((vertical ? 0 : 0.03) * Math.min(d, 3) + 0.012 * lean * clamp(d * 4)) * lift
         y = -H * (vertical ? 0.03 : 0.016) * Math.min(d, 3) * lift
         dim = clamp(0.42 * smooth(d) + 0.1 * Math.floor(d))
         radius = corner * clamp(lift * 6)

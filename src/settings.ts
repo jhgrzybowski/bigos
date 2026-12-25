@@ -2,16 +2,17 @@ import type { SwipeStyle } from './renderer'
 import { Spring } from './spring'
 
 export type YearStyle = 'naglowek' | 'os' | 'beben'
-export interface Settings { swipe: SwipeStyle; axis: 'poziomo' | 'pionowo'; yearOn: boolean; year: YearStyle; together: boolean }
+export interface Settings { swipe: SwipeStyle; axis: 'poziomo' | 'pionowo'; loose: boolean; yearOn: boolean; year: YearStyle; together: boolean }
 
 const KEY = 'bigos'
-export const settings: Settings = { swipe: 'karty', axis: 'poziomo', yearOn: true, year: 'naglowek', together: true }
+export const settings: Settings = { swipe: 'karty', axis: 'poziomo', loose: false, yearOn: true, year: 'naglowek', together: true }
 try {
   const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}')
   if (['karty', 'rozmycie'].includes(saved.swipe)) settings.swipe = saved.swipe
   if (['poziomo', 'pionowo'].includes(saved.axis)) settings.axis = saved.axis
   if (['naglowek', 'os', 'beben'].includes(saved.year)) settings.year = saved.year
   if (typeof saved.yearOn === 'boolean') settings.yearOn = saved.yearOn
+  if (typeof saved.loose === 'boolean') settings.loose = saved.loose
   if (typeof saved.together === 'boolean') settings.together = saved.together
 } catch { /* defaults stand */ }
 
@@ -38,6 +39,7 @@ export class Panel {
     ;(field('axis') as RadioNodeList).value = settings.axis
     ;(field('year') as RadioNodeList).value = settings.year
     ;(field('yearOn') as HTMLInputElement).checked = settings.yearOn
+    ;(field('loose') as HTMLInputElement).checked = settings.loose
     ;(field('together') as HTMLInputElement).checked = settings.together
     const sync = () => {
       $('yearStyles').classList.toggle('off', !settings.yearOn)

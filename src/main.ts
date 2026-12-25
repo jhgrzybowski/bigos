@@ -35,6 +35,15 @@ function measureFarewell() {
   uncover = vertical() ? r.height : r.width
 }
 let ready = false
+/** Newest photo already on the GPU; a fling never runs past it. */
+let loaded = -1
+const reach = () => Math.min(lastPhoto(), Math.max(0, loaded))
+/** Gliding on momentum: every photo passed is felt, starting after the last one felt. */
+let coasting = false
+let felt = 0
+/** 0 when swiping calmly, 1 when photos fly by. */
+let flow = 0
+let drawnAt = 0
 let hideAt = 0
 let releaseAt = 0
 let saying = false
@@ -102,6 +111,15 @@ function frame(time: number) {
   if (!drag) pos.step(dt)
 
   const p = pos.x
+  if (coasting && !drag) {
+    const n = Math.round(clamp(p, 0, last))
+    if ((n - felt) * (pos.target - p) > 0) { felt = n; tick() }
+    if (pos.still) coasting = false
+  }
+  const rush = calm.matches ? 0 : ease((Math.abs(p - drawnAt) / dt - 3) / 6)
+  drawnAt = p
+  flow += (rush - flow) * (1 - Math.exp(-dt / 0.06))
+  if (flow < 0.002) flow = 0
   const bye = Math.max(0, p - last) / HELD
 
   const serif = settings.yearOn && settings.year === 'naglowek'
@@ -113,10 +131,10 @@ function frame(time: number) {
   animating.forEach((s) => s.step(dt))
   const panelMoving = panel.step(dt, calm.matches)
 
-  if (dirty || moving || animating.length) {
+  if (dirty || moving || flow || animating.length) {
     dirty = false
     renderer.reduced = calm.matches
-    renderer.draw(p, last, settings.swipe, vertical(), bye * uncover * (canvas.height / stage.clientHeight))
+    renderer.draw(p, last, settings.swipe, vertical(), bye * uncover * (canvas.height / stage.clientHeight), flow)
     under.style.visibility = bye > 0 ? 'visible' : 'hidden'
     const stay = 1 - ease(bye * 3)
     const h = headline.x * stay
@@ -129,7 +147,7 @@ function frame(time: number) {
   if (!drag && !nudges.length && Math.abs(pos.x - pos.target) < 0.02) announce()
 
   const waiting = nudges.length || saying || (serif && time < hideAt)
-  if (drag || !pos.still || animating.length || panelMoving || waiting || dirty) raf = requestAnimationFrame(frame)
+  if (drag || !pos.still || animating.length || panelMoving || waiting || flow || dirty) raf = requestAnimationFrame(frame)
 }
 
 function announce() {
@@ -146,6 +164,8 @@ function announce() {
 const showYear = () => { hideAt = performance.now() + HEADLINE_MS }
 
 function go(i: number) {
+  clearTimeout(wheelTimer)
+  coasting = false
   nudges = []
   saying = false
   pos.response = 0.44
@@ -155,6 +175,8 @@ function go(i: number) {
 }
 
 function farewell() {
+  clearTimeout(wheelTimer)
+  coasting = false
   nudges = []
   saying = true
   releaseAt = performance.now() + FAREWELL_MS
@@ -216,6 +238,10 @@ let drag: Drag | null = null
 const rubber = (x: number, limit: number) => (x * 0.5 * limit) / (limit + 0.5 * x)
 const heavy = (x: number) => (0.62 * x) / (1 + 0.35 * x)
 const heavyInverse = (y: number) => y / (0.62 - 0.35 * y)
+/** The first stretch follows the finger; a longer pull runs ahead of it. */
+const travel = (x: number) => x + Math.sign(x) * 1.5 * Math.max(0, Math.abs(x) - 0.35) ** 2
+/** How many photos a throw carries: a light flick is one, a hard one crosses them all. */
+const carry = (v: number) => Math.sign(v) * (0.12 * Math.abs(v) + 0.09 * v * v)
 /** Finger travel, in pixels, that counts as one photo. */
 const stroke = () => Math.min(innerWidth, innerHeight * 0.75) * (vertical() ? 1.15 : 1)
 
@@ -229,7 +255,9 @@ stage.addEventListener('pointerdown', (e) => {
   if (panel.open) { panel.set(false); return }
   if (!ready) return
   const last = lastPhoto()
-  const base = Math.round(clamp(pos.target, 0, last))
+  clearTimeout(wheelTimer)
+  // A touch catches a running glide where it is; one about to land counts as landed.
+  const base = Math.round(clamp(Math.abs(pos.target - pos.x) < 1 ? pos.target : pos.x, 0, last))
   let mode: Drag['mode'] = 'photo'
   if (settings.yearOn && settings.year === 'os' && zone('timeline', e, 24)) mode = 'axis'
   if (settings.yearOn && settings.year === 'beben' && zone('drum', e, 0) && Math.abs(e.clientX - innerWidth / 2) < 80) mode = 'drum'
@@ -309,10 +337,15 @@ addEventListener('pointermove', (e) => {
   drag.last = at
   drag.lastT = e.timeStamp
 
-  let p = clamp(from + pull, drag.base - 1, drag.base + 1)
-  if (p < 0) p = -rubber(-(from + pull), 0.32)
+  // Pulling the last photo off the farewell stays heavy.
+  const moved = !settings.loose || (drag.locked && pull > 0) ? pull : travel(pull)
+  let p = from + moved
+  // One photo per swipe; at either end the pull runs on into the resistance below.
+  if (!settings.loose) p = clamp(p, drag.base > 0 ? drag.base - 1 : -Infinity, drag.base < last ? drag.base + 1 : Infinity)
+  if (p > loaded && loaded < last) p = Math.max(from, loaded)
+  if (p < 0) p = -rubber(-p, 0.32)
   if (p > last) {
-    const x = from + pull - last
+    const x = p - last
     p = last + (drag.locked ? (heavy(x) * width * HELD) / uncover : rubber(x, 0.03))
   }
   pos.x = p
@@ -321,7 +354,10 @@ addEventListener('pointermove', (e) => {
   const next = drag.base + dir
   const far = Math.abs(pull)
   const quick = far > 0.05 && Math.sign(drag.velocity) === dir && Math.abs(drag.velocity) > 0.7
-  if (next >= 0 && next <= last && (far > 0.3 || quick)) commit(next)
+  if (settings.loose && Math.abs(moved) > 0.5) {
+    const n = Math.round(p)
+    commit(clamp(dir > 0 ? Math.max(n, next) : Math.min(n, next), 0, last))
+  } else if (next >= 0 && next <= last && (far > 0.3 || quick)) commit(next)
   else if (far < 0.12) commit(drag.base)
 
   const past = p - last
@@ -339,30 +375,82 @@ function release(e: PointerEvent) {
   const closing = d.spent > 0 && (vertical() ? d.y - e.clientY : d.x - e.clientX) < 8
   if (d.thudded && !closing && e.type === 'pointerup') { farewell(); return }
   let to = d.committed
-  // A flick back the other way cancels the change.
-  if (d.mode === 'photo' && to !== d.base && (d.velocity * (to - d.base) < -0.8 || e.type === 'pointercancel')) to = d.base
+  let v = d.velocity
+  if (d.mode === 'photo') {
+    const here = clamp(pos.x, 0, lastPhoto())
+    const aim = settings.loose ? clamp(Math.round(here + carry(v)), 0, reach()) : to
+    const back = v * (to - d.base) < -0.8 || e.type === 'pointercancel'
+    // A flick back the other way cancels a single change.
+    if (back) to = Math.abs(to - d.base) < 2 ? d.base : e.type === 'pointercancel' ? Math.round(here) : aim
+    else if (Math.abs(v) > 0.7) to = v > 0 ? Math.max(to, aim) : Math.min(to, aim)
+  } else v = 0
   go(to)
-  pos.v = d.mode === 'photo' && pos.x >= 0 && pos.x <= lastPhoto() ? clamp(d.velocity, -5, 5) : 0
-  // Do not let momentum carry past the photo it is heading for.
-  if (pos.v * (pos.target - pos.x) < 0) pos.v *= 0.3
+  const way = pos.target - pos.x
+  // Longer glides take longer, so every photo on the way is seen.
+  pos.response = 0.44 + 0.16 * Math.max(0, Math.abs(way) - 1)
+  // Keep the speed of the finger, short of what would carry past the photo it is heading for.
+  const most = Math.min(settings.loose ? 12 : 5, (2 * Math.PI / pos.response) * Math.abs(way))
+  pos.v = pos.x >= 0 && pos.x <= lastPhoto() ? clamp(v, -most, most) : 0
+  if (pos.v * way < 0) pos.v *= 0.3
+  felt = Math.abs(to - d.base) < 1 ? to : d.committed
+  coasting = true
 }
 addEventListener('pointerup', release)
 addEventListener('pointercancel', release)
 
 // Trackpad, keyboard and assistive tech
 
+/** Scroll distance, in pixels, that counts as one photo. */
+const NOTCH = 320
+const wheel = { last: -1e9, at: 0, base: 0, peak: 0, upright: false, atEnd: false, done: false }
+let wheelTimer = 0
+
+function settleWheel() {
+  const moved = wheel.at - wheel.base
+  const whole = Math.trunc(moved)
+  // The first photo gives way easily, the following ones need a clearer push.
+  const on = Math.abs(moved - whole) > (whole ? 0.35 : 0.12) ? Math.sign(moved) : 0
+  go(Math.min(reach(), wheel.base + whole + on))
+  coasting = true
+}
+
+/** One photo per scroll, however long it runs on. */
 let wheelLock = 0
 let wheelSum = 0
-stage.addEventListener('wheel', (e) => {
-  e.preventDefault()
-  if (panel.open || !ready) return
-  const now = e.timeStamp
-  const upright = Math.abs(e.deltaY) > Math.abs(e.deltaX)
-  const d = upright ? e.deltaY : e.deltaX
+function stepWheel(now: number, d: number, upright: boolean) {
   if (now < wheelLock) { wheelLock = Math.max(wheelLock, now + 90); return }
   if (upright !== vertical()) { wheelSum = 0; return }
   wheelSum += d
   if (Math.abs(wheelSum) > 40) { step(Math.sign(wheelSum)); wheelSum = 0; wheelLock = now + 380 }
+}
+
+stage.addEventListener('wheel', (e) => {
+  e.preventDefault()
+  if (panel.open || !ready || drag) return
+  const last = lastPhoto()
+  const upright = Math.abs(e.deltaY) > Math.abs(e.deltaX)
+  const d = (upright ? e.deltaY : e.deltaX) * (e.deltaMode ? 30 : 1)
+  if (!settings.loose) { stepWheel(e.timeStamp, d, upright); return }
+  if (e.timeStamp - wheel.last > 120) {
+    const base = Math.round(clamp(pos.target, 0, last))
+    Object.assign(wheel, { at: base, base, peak: 0, upright, atEnd: base === last && pos.x > last - 0.02, done: false })
+    felt = base
+  }
+  wheel.last = e.timeStamp
+  if (wheel.done || upright !== wheel.upright || upright !== vertical()) return
+  wheel.at += d / NOTCH
+  wheel.peak = Math.max(wheel.peak, Math.abs(d))
+  if (wheel.atEnd && wheel.at > last) {
+    if (wheel.at - last > 0.12) { wheel.done = true; if (!saying) { thud(); farewell() } }
+    return
+  }
+  wheel.at = clamp(wheel.at, 0, reach())
+  go(wheel.at)
+  pos.response = 0.3
+  coasting = true
+  // The long tail of a trackpad fling adds nothing, so land right away.
+  if (wheel.peak > 20 && Math.abs(d) < 3) { wheel.done = true; settleWheel() }
+  else wheelTimer = window.setTimeout(settleWheel, 120)
 }, { passive: false })
 
 addEventListener('keydown', (e) => {
@@ -411,6 +499,7 @@ async function start() {
     if (ready && i > Math.ceil(pos.x) + 1) await idle()
     renderer.upload(i, bmp)
     renderer.warm(i)
+    loaded = i
     if (i === 1) {
       ready = true
       document.body.classList.add('ready')
