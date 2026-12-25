@@ -13,19 +13,27 @@ const ease = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t) }
 const stage = $('stage')
 const canvas = $<HTMLCanvasElement>('view')
 const scrim = $('scrim')
+const under = $('under')
 const slider = $<HTMLInputElement>('slider')
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 
 const HEADLINE_MS = 2400
 const FAREWELL_MS = 2600
-const HELD = 0.2 // how far past the end the last photo rests while saying goodbye
+const HELD = 0.2 // position past the end at which the farewell is fully uncovered
 
 const pos = new Spring(0, 0, 0.44, 1)
 const headline = new Spring(0, 0, 0.7, 1)
 const controls = new Spring(0, 0, 0.5, 1)
-const goodbye = new Spring(0, 0, 0.45, 1)
 
 const lastPhoto = () => (settings.together ? PHOTOS.length - 1 : PHOTOS.length - 2)
+const vertical = () => settings.axis === 'pionowo'
+/** Pixels the last photo has to move to clear the farewell. */
+let uncover = 200
+function measureFarewell() {
+  under.classList.toggle('vertical', vertical())
+  const r = $('farewell').getBoundingClientRect()
+  uncover = vertical() ? r.height : r.width
+}
 let ready = false
 let hideAt = 0
 let releaseAt = 0
@@ -36,6 +44,7 @@ let nudges: { at: number; to: number }[] = []
 const renderer = new Renderer(canvas, () => wake())
 const panel = new Panel(() => wake(), (key) => {
   tick()
+  if (key === 'axis') measureFarewell()
   if (key === 'swipe' || key === 'axis') demo()
   if (key === 'together' && Math.round(pos.target) > lastPhoto()) go(lastPhoto())
   if (key === 'yearOn' || key === 'year') showYear()
@@ -88,30 +97,31 @@ function frame(time: number) {
 
   while (nudges.length && time >= nudges[0].at) pos.target = nudges.shift()!.to
   if (saying && time > releaseAt && !drag) endFarewell()
+  // Judged before the step, so the frame that lands exactly on the photo is drawn too.
+  const moving = !!drag || !pos.still
   if (!drag) pos.step(dt)
 
   const p = pos.x
-  const over = Math.max(0, p - last)
-  goodbye.target = saying || (drag?.locked && over > 0) ? clamp(over / HELD) : 0
-  if (drag) goodbye.x = goodbye.target
-  const bye = goodbye.x
+  const bye = Math.max(0, p - last) / HELD
 
   const serif = settings.yearOn && settings.year === 'naglowek'
   if (drag || !pos.still) hideAt = Math.max(hideAt, time + HEADLINE_MS)
   headline.target = ready && serif && time < hideAt ? 1 : 0
   headline.response = headline.target ? 0.45 : 1.1
   controls.target = ready && settings.yearOn && !serif ? 1 : 0
-  const animating = [headline, controls, goodbye].filter((s) => !s.still)
+  const animating = [headline, controls].filter((s) => !s.still)
   animating.forEach((s) => s.step(dt))
   const panelMoving = panel.step(dt, calm.matches)
 
-  if (dirty || drag || !pos.still || animating.length) {
+  if (dirty || moving || animating.length) {
     dirty = false
     renderer.reduced = calm.matches
-    renderer.draw(p, last, settings.swipe, settings.axis === 'pionowo')
-    const h = Math.max(headline.x, ease(bye * 1.2))
-    const c = controls.x * (1 - ease(bye * 1.6))
-    drawHeadline(p, ease(bye), ease(bye * 1.5 - 0.4), clamp(h))
+    renderer.draw(p, last, settings.swipe, vertical(), bye * uncover * (canvas.height / stage.clientHeight))
+    under.style.visibility = bye > 0 ? 'visible' : 'hidden'
+    const stay = 1 - ease(bye * 3)
+    const h = headline.x * stay
+    const c = controls.x * stay
+    drawHeadline(p, clamp(h))
     drawTimeline(p, last, settings.year === 'os' ? clamp(c) : 0)
     drawDrum(p, settings.year === 'beben' ? clamp(c) : 0)
     scrim.style.opacity = String(clamp(Math.max(h, c)))
@@ -192,6 +202,8 @@ interface Drag {
   /** The pull started with the last photo already at rest, so it may say goodbye. */
   locked: boolean
   thudded: boolean
+  /** Pull already spent when the finger catches the photo while it is held open. */
+  spent: number
   velocity: number
   last: number
   lastT: number
@@ -200,6 +212,10 @@ let drag: Drag | null = null
 
 /** The further you pull, the less it gives. */
 const rubber = (x: number, limit: number) => (x * 0.5 * limit) / (limit + 0.5 * x)
+const heavy = (x: number) => (0.62 * x) / (1 + 0.35 * x)
+const heavyInverse = (y: number) => y / (0.62 - 0.35 * y)
+/** Finger travel, in pixels, that counts as one photo. */
+const stroke = () => Math.min(innerWidth, innerHeight * 0.75) * (vertical() ? 1.15 : 1)
 
 const zone = (id: string, e: PointerEvent, pad: number) => {
   const r = $(id).getBoundingClientRect()
@@ -215,11 +231,13 @@ stage.addEventListener('pointerdown', (e) => {
   let mode: Drag['mode'] = 'photo'
   if (settings.yearOn && settings.year === 'os' && zone('timeline', e, 24)) mode = 'axis'
   if (settings.yearOn && settings.year === 'beben' && zone('drum', e, 0) && Math.abs(e.clientX - innerWidth / 2) < 80) mode = 'drum'
+  const open = pos.x - last > 0.02 ? (pos.x - last) / HELD : 0
   nudges = []
   drag = {
     id: e.pointerId, mode, x: e.clientX, y: e.clientY, from: pos.x, base, committed: base,
-    locked: base === last && Math.abs(pos.x - last) < 0.02, thudded: false,
-    velocity: 0, last: settings.axis === 'pionowo' ? e.clientY : e.clientX, lastT: e.timeStamp,
+    locked: base === last && pos.x > last - 0.02, thudded: open > 0.4,
+    spent: open ? heavyInverse(Math.min(1.2, (open * uncover) / stroke())) : 0,
+    velocity: 0, last: vertical() ? e.clientY : e.clientX, lastT: e.timeStamp,
   }
   saying = false
   pos.v = 0
@@ -255,19 +273,21 @@ addEventListener('pointermove', (e) => {
     return
   }
 
-  const vertical = settings.axis === 'pionowo'
-  const at = vertical ? e.clientY : e.clientX
-  // A full page takes one screen width sideways, or a comfortable thumb stroke upwards.
-  const width = Math.min(innerWidth, innerHeight * 0.75) * (vertical ? 1.15 : 1)
-  const pull = -(vertical ? dy : dx) / width
+  const at = vertical() ? e.clientY : e.clientX
+  const width = stroke()
+  const pull = -(vertical() ? dy : dx) / width + drag.spent
+  const from = drag.spent ? last : drag.from
   const dt = Math.max(1, e.timeStamp - drag.lastT) / 1000
   drag.velocity += (-(at - drag.last) / width / dt - drag.velocity) * 0.45
   drag.last = at
   drag.lastT = e.timeStamp
 
-  let p = clamp(drag.from + pull, drag.base - 1, drag.base + 1)
-  if (p < 0) p = -rubber(-(drag.from + pull), 0.32)
-  if (p > last) p = last + rubber(drag.from + pull - last, drag.locked ? 0.5 : 0.12)
+  let p = clamp(from + pull, drag.base - 1, drag.base + 1)
+  if (p < 0) p = -rubber(-(from + pull), 0.32)
+  if (p > last) {
+    const x = from + pull - last
+    p = last + (drag.locked ? (heavy(x) * width * HELD) / uncover : rubber(x, 0.03))
+  }
   pos.x = p
 
   const dir = Math.sign(pull)
@@ -278,8 +298,8 @@ addEventListener('pointermove', (e) => {
   else if (far < 0.12) commit(drag.base)
 
   const past = p - last
-  if (drag.locked && !drag.thudded && past > HELD * 0.55) { drag.thudded = true; thud() }
-  if (drag.thudded && past < HELD * 0.3) drag.thudded = false
+  if (drag.locked && !drag.thudded && past > HELD * 0.4) { drag.thudded = true; thud() }
+  if (drag.thudded && past < HELD * 0.25) drag.thudded = false
 })
 
 function release(e: PointerEvent) {
@@ -288,7 +308,9 @@ function release(e: PointerEvent) {
   drag = null
   stage.classList.remove('held')
   if (e.timeStamp - d.lastT > 90) d.velocity = 0
-  if (d.thudded && e.type === 'pointerup') { farewell(); return }
+  // A tap, or a pull back, lets the held photo close again.
+  const closing = d.spent > 0 && (vertical() ? d.y - e.clientY : d.x - e.clientX) < 8
+  if (d.thudded && !closing && e.type === 'pointerup') { farewell(); return }
   let to = d.committed
   // A flick back the other way cancels the change.
   if (d.mode === 'photo' && to !== d.base && (d.velocity * (to - d.base) < -0.8 || e.type === 'pointercancel')) to = d.base
@@ -330,9 +352,11 @@ function resize() {
   canvas.height = Math.round(stage.clientHeight * ratio)
   panel.measure()
   measureYears()
+  measureFarewell()
   wake()
 }
 new ResizeObserver(resize).observe(stage)
+void document.fonts.ready.then(() => { measureFarewell(); wake() })
 
 async function fetchPhoto(i: number) {
   const res = await fetch(`./photos/${PHOTOS[i].file}.webp`)

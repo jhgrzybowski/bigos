@@ -50,7 +50,7 @@ const BLUR_FS = `#version 300 es
 precision highp float;
 uniform sampler2D tex;
 uniform vec2 size, dir;
-uniform float fold, band, amount, base, dim;
+uniform float fold, band, amount, base;
 in vec2 vPos;
 out vec4 o;
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
@@ -73,7 +73,7 @@ void main() {
     c += textureLod(tex, vec2(p.x, 1. - p.y), lod).rgb * g;
     w += g;
   }
-  o = vec4(c / w * (1. - dim), 1.);
+  o = vec4(c / w, 1.);
 }`
 
 const CARD_VS = `#version 300 es
@@ -163,7 +163,7 @@ export class Renderer {
   }
 
   private setup() {
-    const gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' })
+    const gl = this.canvas.getContext('webgl2', { alpha: true, antialias: false, powerPreference: 'high-performance' })
     if (!gl) throw new Error('WebGL2 unavailable')
     this.gl = gl
     this.morph = this.program(MORPH_VS, MORPH_FS)
@@ -186,7 +186,7 @@ export class Renderer {
     this.indexCount = idx.length
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.index)
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW)
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE)
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   }
 
   upload(i: number, img: ImageBitmap | HTMLImageElement) {
@@ -245,18 +245,45 @@ export class Renderer {
     return (this.scenes[slot] = { tex, fbo, w, h })
   }
 
-  /** p is the continuous position; whole numbers are photos, everything between is a transition. */
-  draw(p: number, last: number, style: SwipeStyle, vertical: boolean) {
+  /**
+   * p is the continuous position; whole numbers are photos, everything between is a transition.
+   * away is how far, in canvas pixels, the last photo has been pulled off the farewell beneath it.
+   */
+  draw(p: number, last: number, style: SwipeStyle, vertical: boolean, away: number) {
     if (this.lost) return
     const gl = this.gl
     const W = this.canvas.width, H = this.canvas.height
     const fw = Math.min(W, Math.round(H * 0.75)), ox = Math.round((W - fw) / 2)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, W, H)
-    gl.clearColor(0.043, 0.039, 0.035, 1)
+    gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
-    if (style === 'karty') this.drawCards(p, last, vertical, W, H, fw, ox)
+    if (away > 0) this.drawAway(last, vertical, away, W, H, fw, ox)
+    else if (style === 'karty') this.drawCards(p, last, vertical, W, H, fw, ox)
     else this.drawBlur(p, last, vertical, H, fw, ox)
+  }
+
+  private drawAway(i: number, vertical: boolean, away: number, W: number, H: number, fw: number, ox: number) {
+    const gl = this.gl
+    if (!this.textures[i]) return
+    const { p: prog, u } = this.card
+    const f = restFit(PHOTOS[i], fw, H)
+    gl.useProgram(prog)
+    gl.bindVertexArray(this.quad)
+    gl.enable(gl.BLEND)
+    gl.uniform2f(u.frame, fw, H)
+    gl.uniform2f(u.view, W, H)
+    gl.uniform2f(u.origin, ox, 0)
+    gl.uniform3f(u.fit, f.s, f.x, f.y)
+    gl.uniform2f(u.photo, PHOTOS[i].w, PHOTOS[i].h)
+    gl.uniform2f(u.shift, vertical ? 0 : -away, vertical ? -away : 0)
+    gl.uniform1f(u.scale, 1)
+    gl.uniform1f(u.angle, 0)
+    gl.uniform1f(u.radius, Math.min(Math.min(W, H) * 0.11, away * 0.5))
+    gl.uniform1f(u.dim, 0)
+    gl.bindTexture(gl.TEXTURE_2D, this.textures[i])
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    gl.disable(gl.BLEND)
   }
 
   private drawBlur(p: number, last: number, vertical: boolean, H: number, fw: number, ox: number) {
@@ -264,10 +291,10 @@ export class Renderer {
     const i = clamp(Math.floor(p), 0, last)
     const n = Math.min(i + 1, last)
     const t = p > 0 && n > i ? p - i : 0
-    const over = p > last ? p - last : p < 0 ? p : 0
+    const over = Math.min(0, p)
     const resting = t < 0.0005 && Math.abs(over) < 0.0005
     const band = 0.62
-    const fold = over > 0 ? 1 : over < 0 ? 0 : 1 + band - t * (1 + 2 * band)
+    const fold = over < 0 ? 0 : 1 + band - t * (1 + 2 * band)
 
     const amount = over ? Math.min(0.16, Math.abs(over) * 0.4) : 0.1 * Math.sin(Math.PI * t) ** 0.85
     // Same length of streak on screen whichever way it runs.
@@ -317,8 +344,7 @@ export class Renderer {
     gl.uniform1f(b.u.fold, fold)
     gl.uniform1f(b.u.band, band)
     gl.uniform1f(b.u.amount, amount * strength)
-    gl.uniform1f(b.u.base, over > 0 ? 0.6 : 0.22)
-    gl.uniform1f(b.u.dim, over > 0 ? Math.min(0.5, over * 2.2) : 0)
+    gl.uniform1f(b.u.base, 0.22)
     gl.bindVertexArray(this.quad)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
   }
@@ -326,11 +352,10 @@ export class Renderer {
   private drawCards(p: number, last: number, vertical: boolean, W: number, H: number, fw: number, ox: number) {
     const gl = this.gl
     const { p: prog, u } = this.card
-    const over = p > last ? p - last : 0
     const cur = clamp(Math.floor(p), 0, last)
     const t = p < 0 ? 0 : p - cur
     // How far the pile has lifted off the screen edges.
-    const lift = over ? smooth(over * 2.4) : p < 0 ? 0 : Math.sin(Math.PI * clamp(t)) ** 0.8
+    const lift = p < 0 ? 0 : Math.sin(Math.PI * clamp(t)) ** 0.8
     const turn = this.reduced ? 0 : 1
     const corner = Math.min(W, H) * 0.11
 
@@ -363,9 +388,8 @@ export class Renderer {
         angle = side * 0.045 * Math.min(d, 1.6) * lift * turn
         x = -fw * ((vertical ? 0 : 0.03) * Math.min(d, 3) + 0.012 * side) * lift
         y = -H * (vertical ? 0.03 : 0.016) * Math.min(d, 3) * lift
-        dim = over ? Math.min(0.55, over * 2.4) : clamp(0.42 * smooth(d) + 0.1 * Math.floor(d))
+        dim = clamp(0.42 * smooth(d) + 0.1 * Math.floor(d))
         radius = corner * clamp(lift * 6)
-        if (over && i === last) { if (vertical) y = -H * over * 0.3; else x = -fw * over * 0.35; angle = -0.05 * lift * turn }
       }
       // Fully covered cards need no drawing.
       if (d >= 1 && lift < 0.001) continue

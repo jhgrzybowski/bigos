@@ -32,7 +32,7 @@ function add(parent: Element, cls: string, text = '') {
 }
 
 export function buildYears() {
-  for (let i = 0; i <= 7; i++) digits.push(add($('digit'), '', String(i)))
+  for (let i = 0; i <= LAST_YEAR; i++) digits.push(add($('digit'), '', String(i)))
   const tl = $('timeline')
   add(tl, 'line')
   past = add(tl, 'past')
@@ -51,18 +51,14 @@ export const axisLength = (last: number) => (last > LAST_YEAR ? LAST_YEAR + TWIN
 const axisAt = (p: number) => (p <= LAST_YEAR ? Math.max(p, 0) : LAST_YEAR + Math.min(1, p - LAST_YEAR) * TWIN)
 export const axisInverse = (a: number) => (a <= LAST_YEAR ? a : LAST_YEAR + (a - LAST_YEAR) / TWIN)
 
-/** roll goes past 2026 towards 2027 while the last photo is being pulled. */
-export function drawHeadline(p: number, roll: number, farewell: number, opacity: number) {
-  const y = yearAt(p) + roll
+export function drawHeadline(p: number, opacity: number) {
+  const y = yearAt(p)
   digits.forEach((el, i) => {
     const d = i - y
     const o = clamp(1.12 - Math.abs(d) * 1.2)
     el.style.opacity = String(o)
     el.style.transform = `translateY(${d * 0.62}em)`
   })
-  const f = $('farewell').style
-  f.opacity = String(farewell)
-  f.transform = `translateY(${(1 - farewell) * 14}px)`
   show('headline', opacity)
 }
 

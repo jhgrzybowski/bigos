@@ -39,6 +39,15 @@ html, body {
 .ready #view { opacity: 1; }
 #pad { position: absolute; top: 0; width: 500vw; height: 100%; margin: 0; opacity: 0; touch-action: none; }
 
+/* Lies still beneath the photo; pulling the last photo away uncovers it. */
+#under {
+  position: absolute; inset: 0; margin-inline: auto; width: min(100%, 75vh); visibility: hidden;
+  display: flex; align-items: center; justify-content: flex-end;
+}
+#under.vertical { align-items: flex-end; justify-content: center; }
+#farewell { display: grid; justify-items: center; padding: 24px; font: 26px/1.1 var(--serif); white-space: nowrap; }
+.vertical #farewell { padding-bottom: calc(var(--bottom) + 28px); }
+
 #scrim {
   position: absolute;
   inset: auto 0 0;
@@ -54,8 +63,8 @@ html, body {
 /* Serif headline */
 
 #headline { display: grid; justify-items: center; font-family: var(--serif); }
-#farewell { font-size: 26px; line-height: 1.1; margin-bottom: 2px; }
-#figure { display: flex; font-size: clamp(84px, 25vw, 112px); line-height: 1; letter-spacing: -0.02em; }
+#figure { display: flex; }
+.big { font-size: clamp(84px, 25vw, 112px); line-height: 1; letter-spacing: -0.02em; }
 #digit { position: relative; width: 0.56em; height: 1em; }
 #digit span { position: absolute; inset: 0; text-align: center; will-change: transform, opacity; }
 
