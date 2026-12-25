@@ -194,6 +194,8 @@ function demo() {
 interface Drag {
   id: number
   mode: 'photo' | 'axis' | 'drum'
+  /** False until the finger has shown which way it is going. */
+  decided: boolean
   x: number
   y: number
   from: number
@@ -234,7 +236,7 @@ stage.addEventListener('pointerdown', (e) => {
   const open = pos.x - last > 0.02 ? (pos.x - last) / HELD : 0
   nudges = []
   drag = {
-    id: e.pointerId, mode, x: e.clientX, y: e.clientY, from: pos.x, base, committed: base,
+    id: e.pointerId, mode, decided: false, x: e.clientX, y: e.clientY, from: pos.x, base, committed: base,
     locked: base === last && pos.x > last - 0.02, thudded: open > 0.4,
     spent: open ? heavyInverse(Math.min(1.2, (open * uncover) / stroke())) : 0,
     velocity: 0, last: vertical() ? e.clientY : e.clientX, lastT: e.timeStamp,
@@ -253,9 +255,34 @@ function commit(to: number) {
   tick()
 }
 
+/**
+ * A swipe only counts along its own direction: the drum turns up and down, the timeline runs
+ * sideways, and photos follow the chosen direction. Anything across it is let go.
+ */
+function decide(d: Drag, e: PointerEvent) {
+  const dx = Math.abs(e.clientX - d.x), dy = Math.abs(e.clientY - d.y)
+  if (Math.max(dx, dy) < 6) return false
+  const upright = dy > dx
+  if (d.mode !== 'photo' && upright !== (d.mode === 'drum')) d.mode = 'photo'
+  if (d.mode === 'photo' && upright !== vertical()) {
+    drag = null
+    stage.classList.remove('held')
+    if (!pos.still || pos.x !== d.base) go(d.base)
+    return false
+  }
+  d.decided = true
+  // Start from here, so the photo does not jump by the distance spent deciding.
+  d.x = e.clientX
+  d.y = e.clientY
+  d.last = vertical() ? e.clientY : e.clientX
+  d.lastT = e.timeStamp
+  return true
+}
+
 addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return
   if (e.pointerType !== 'mouse') trackFinger(e.clientX)
+  if (!drag.decided && !decide(drag, e)) return
   const last = lastPhoto()
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y
 
@@ -330,16 +357,18 @@ stage.addEventListener('wheel', (e) => {
   e.preventDefault()
   if (panel.open || !ready) return
   const now = e.timeStamp
-  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+  const upright = Math.abs(e.deltaY) > Math.abs(e.deltaX)
+  const d = upright ? e.deltaY : e.deltaX
   if (now < wheelLock) { wheelLock = Math.max(wheelLock, now + 90); return }
+  if (upright !== vertical()) { wheelSum = 0; return }
   wheelSum += d
   if (Math.abs(wheelSum) > 40) { step(Math.sign(wheelSum)); wheelSum = 0; wheelLock = now + 380 }
 }, { passive: false })
 
 addEventListener('keydown', (e) => {
   if (panel.open || e.target === slider || !ready) return
-  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') step(1)
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') step(-1)
+  if (e.key === (vertical() ? 'ArrowDown' : 'ArrowRight')) step(1)
+  if (e.key === (vertical() ? 'ArrowUp' : 'ArrowLeft')) step(-1)
 })
 slider.addEventListener('input', () => { tick(); go(+slider.value) })
 addEventListener('contextmenu', (e) => e.preventDefault())
